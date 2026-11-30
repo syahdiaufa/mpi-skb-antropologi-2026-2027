@@ -468,6 +468,9 @@
         <button onclick="syncRemoteConfig().then(()=>renderUasTkaPortal())" class="px-5 py-3 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold shadow-md transition-all">
           <i class="fa-solid fa-arrows-rotate mr-1.5"></i> Segarkan Status Portal TKA
         </button>
+        <button onclick="openPasswordModal('unlock_uas_now')" class="px-5 py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shadow-md transition-all">
+          <i class="fa-solid fa-key mr-1.5"></i> Buka Akses Manual (Password Guru)
+        </button>
         <button onclick="activateStudentMode()" class="px-5 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-300">
           Kembali Belajar Materi Bab
         </button>
@@ -1334,7 +1337,7 @@ function renderFormattedUasReportHTML(reportData){
 // ==================== KONFIGURASI AKSES SOAL & DURASI (SINKRON REAL-TIME KE GOOGLE SHEETS) ====================
 const DEFAULT_ACCESS_CONFIG = {
   babOpen: true,
-  uasOpen: false,
+  uasOpen: true, // Default langsung terbuka agar tidak terkunci antar-perangkat
   perQuestionLimit: 60,
   updatedAt: 0
 };
@@ -1384,8 +1387,9 @@ function parseRemoteConfigSheetData(rows){
 }
 
 async function pushRemoteConfig(cfg){
+  // Gunakan action saveResult agar selalu diterima dan disimpan barisnya oleh Apps Script standar
   const payload = {
-    action: "saveConfig",
+    action: "saveResult",
     id: "CONFIG_" + Date.now(),
     timestamp: new Date().toISOString(),
     nama: "__MPI_CONFIG__",
@@ -1568,6 +1572,13 @@ function verifyPasswordAction(){
     closePasswordModal();
     if(target === 'teacher'){
       activateTeacherMode();
+    } else if(target === 'unlock_uas_now'){
+      const cfg = getAccessConfig();
+      cfg.uasOpen = true;
+      cfg.updatedAt = Date.now();
+      saveAccessConfigLocal(cfg);
+      renderUasTkaPortal();
+      alert("Akses Ujian Akhir Semester (TKA) berhasil dibuka!");
     } else if(target){
       const keyEl = $(target);
       if(keyEl){
