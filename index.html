@@ -1337,7 +1337,7 @@ function renderFormattedUasReportHTML(reportData){
 // ==================== KONFIGURASI AKSES SOAL & DURASI (SINKRON REAL-TIME KE GOOGLE SHEETS) ====================
 const DEFAULT_ACCESS_CONFIG = {
   babOpen: true,
-  uasOpen: true, // Default langsung terbuka agar tidak terkunci antar-perangkat
+  uasOpen: false, // Default tutup, akan mengikuti sheet 'Pengaturan' atau tombol guru
   perQuestionLimit: 60,
   updatedAt: 0
 };
@@ -1361,36 +1361,28 @@ function saveAccessConfigLocal(cfg){
   updateAccessControlUI();
 }
 
-function parseRemoteConfigSheetData(rows){
-  let found = null;
-  for(let i = rows.length - 1; i >= 0; i--){
-    const row = rows[i];
-    const ujianVal = String(row.ujian || row.Ujian || row.bab || row.Bab || '').trim();
-    const namaVal = String(row.nama || row.Nama || '').trim();
-    if(ujianVal === '__MPI_CONFIG__' || namaVal === '__MPI_CONFIG__'){
-      const rawJson = String(row.detail || row.Detail || row.kelas || row.Kelas || '').trim();
-      try{
-        const parsed = JSON.parse(rawJson);
-        if(parsed && typeof parsed === 'object'){
-          found = {
-            babOpen: typeof parsed.babOpen === 'boolean' ? parsed.babOpen : true,
-            uasOpen: typeof parsed.uasOpen === 'boolean' ? parsed.uasOpen : false,
-            perQuestionLimit: typeof parsed.perQuestionLimit === 'number' ? parsed.perQuestionLimit : 60,
-            updatedAt: Number(parsed.updatedAt || 1)
-          };
-          break;
-        }
-      }catch(e){}
-    }
-  }
-  return found;
-}
-
 async function pushRemoteConfig(cfg){
-  // Gunakan action saveResult agar selalu diterima dan disimpan barisnya oleh Apps Script standar
-  const payload = {
+  // 1. Simpan ke sheet Pengaturan melalui endpoint action: setConfig
+  const payloadConfig = {
+    action: "setConfig",
+    babAccess: cfg.babOpen ? "open" : "closed",
+    uasAccess: cfg.uasOpen ? "open" : "closed",
+    timerSec: String(cfg.perQuestionLimit)
+  };
+
+  try{
+    fetch(SCRIPT_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payloadConfig)
+    });
+  }catch(e){}
+
+  // 2. Fallback: kirim juga baris __MPI_CONFIG__ ke sheet Rekap_Nilai untuk kompatibilitas ganda
+  const payloadBackup = {
     action: "saveResult",
-    id: "CONFIG_" + Date.now(),
+    id: "CONFIG_SYNC",
     timestamp: new Date().toISOString(),
     nama: "__MPI_CONFIG__",
     kelas: "SYSTEM",
@@ -1403,34 +1395,33 @@ async function pushRemoteConfig(cfg){
     status: cfg.uasOpen ? "UAS_OPEN" : "UAS_CLOSED",
     detail: JSON.stringify(cfg)
   };
+
   try{
-    await fetch(SCRIPT_URL, {
+    fetch(SCRIPT_URL, {
       method: 'POST',
       mode: 'no-cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payloadBackup)
     });
   }catch(e){}
 }
 
 async function syncRemoteConfig(){
   try{
-    const res = await fetch(SCRIPT_URL + '?t=' + Date.now());
-    const data = await res.json();
-    const rows = Array.isArray(data) ? data : (data.data || []);
-    const remoteCfg = parseRemoteConfigSheetData(rows);
-    if(remoteCfg){
-      const localCfg = getAccessConfig();
-      if(remoteCfg.updatedAt >= localCfg.updatedAt){
-        saveAccessConfigLocal(remoteCfg);
-      }
+    // Ambil status Pengaturan resmi dari Apps Script (sheet Pengaturan)
+    const cfgRes = await fetch(SCRIPT_URL + '?action=getConfig&t=' + Date.now());
+    const cfgData = await cfgRes.json();
+    if(cfgData && typeof cfgData === 'object' && !Array.isArray(cfgData)){
+      const remoteCfg = {
+        babOpen: cfgData.babAccess !== 'closed',
+        uasOpen: cfgData.uasAccess === 'open',
+        perQuestionLimit: Number(cfgData.timerSec || 60),
+        updatedAt: Date.now()
+      };
+      saveAccessConfigLocal(remoteCfg);
     }
-    globalSheetData = rows.filter(r => {
-      const u = String(r.ujian || r.Ujian || '').trim();
-      const n = String(r.nama || r.Nama || '').trim();
-      return u !== '__MPI_CONFIG__' && n !== '__MPI_CONFIG__';
-    });
   }catch(e){}
+
   updateAccessControlUI();
 }
 
@@ -1450,7 +1441,11 @@ async function toggleExamAccess(type){
   if(type === 'bab') cfg.babOpen = !cfg.babOpen;
   if(type === 'uas') cfg.uasOpen = !cfg.uasOpen;
   cfg.updatedAt = Date.now();
+  
+  // Update tampilan dan local storage seketika
   saveAccessConfigLocal(cfg);
+  
+  // Kirim status baru ke Google Sheets (sheet Pengaturan)
   await pushRemoteConfig(cfg);
 }
 
@@ -2731,16 +2726,8 @@ async function fetchGoogleSheetsData(){
     const data = await res.json();
     const rows = Array.isArray(data) ? data : (data.data || []);
 
-    const remoteCfg = parseRemoteConfigSheetData(rows);
-    if(remoteCfg){
-      const localCfg = getAccessConfig();
-      if(remoteCfg.updatedAt >= localCfg.updatedAt){
-        saveAccessConfigLocal(remoteCfg);
-      }
-    }
-
     globalSheetData = rows.filter(r => {
-      const u = String(r.ujian || r.Ujian || '').trim();
+      const u = String(r.ujian || r.Ujian || r.bab || '').trim();
       const n = String(r.nama || r.Nama || '').trim();
       return u !== '__MPI_CONFIG__' && n !== '__MPI_CONFIG__';
     });
